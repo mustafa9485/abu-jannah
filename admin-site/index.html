@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إدارة أبو جنّة</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:white;font-family:Arial}
+header{padding:18px;text-align:center;background:#17263d}
+main{max-width:1100px;margin:20px auto;padding:12px}
+.card{background:white;color:#172033;padding:18px;border-radius:15px;margin-bottom:16px}
+input,button{width:100%;padding:14px;margin:7px 0;border-radius:9px;font-size:16px}
+input{border:1px solid #ccc}
+button{border:0;background:#087b49;color:white;font-weight:bold}
+#map{height:65vh;min-height:350px;border-radius:12px}
+#dashboard{display:none}
+.status{padding:12px;background:#edf2f7;border-radius:9px;line-height:1.8}
+.participant{padding:12px;border-bottom:1px solid #ddd;line-height:1.8}
+small{color:#64748b}
+</style>
+</head>
+<body>
+<header><h2>لوحة إدارة أبو جنّة</h2></header>
+<main>
+<section class="card" id="login">
+<h3>دخول المدير</h3>
+<input id="password" type="password" placeholder="كلمة مرور الإدارة">
+<button id="loginBtn">تسجيل الدخول</button>
+<p id="loginStatus"></p>
+</section>
+
+<section id="dashboard">
+<div class="card">
+<h3>الخريطة الحية</h3>
+<div class="status" id="status">جارٍ الاتصال...</div>
+<br>
+<div id="map"></div>
+</div>
+<div class="card">
+<h3>المشاركون</h3>
+<div id="sessions">جارٍ تحميل المشاركين...</div>
+<button id="logout">تسجيل الخروج</button>
+</div>
+</section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.socket.io/4.8.4/socket.io.min.js"></script>
+<script>
+const API='https://abu-jannah.onrender.com';
+let token=null,socket=null,map=null;
+const markers={},paths={},joined=new Set(),lastSeen={},lastUpdateText={};
+
+const statusBox=document.getElementById('status');
+const sessionsBox=document.getElementById('sessions');
+
+document.getElementById('loginBtn').onclick=async()=>{
+ const out=document.getElementById('loginStatus');
+ out.textContent='جارٍ التحقق...';
+ try{
+  const r=await fetch(API+'/admin/login',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({password:document.getElementById('password').value})
+  });
+  if(!r.ok)throw Error('تعذر تسجيل الدخول. تحقق من كلمة المرور.');
+  const data=await r.json();
+  token=data.token;
+  document.getElementById('login').style.display='none';
+  document.getElementById('dashboard').style.display='block';
+  startDashboard();
+ }catch(e){out.textContent=e.message;}
+};
+
+function startDashboard(){
+ map=L.map('map').setView([33.3,44.4],6);
+ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  attribution:'&copy; OpenStreetMap'
+ }).addTo(map);
+
+ socket=io(API,{auth:{token}});
+ socket.on('connect',()=>{
+  statusBox.textContent='متصل بالخادم. جارٍ استقبال التحديثات.';
+ });
+ socket.on('connect_error',()=>{
+  statusBox.textContent='تعذر الاتصال المباشر بلوحة الإدارة.';
+ });
+ socket.on('location-update',d=>{
+  showLocation(d.id,d);
+ });
+ socket.on('sharing-started',()=>{
+  statusBox.textContent='بدأ مشارك بمشاركة موقعه.';
+  refreshSessions();
+ });
+ socket.on('sharing-stopped',()=>{
+  statusBox.textContent='توقفت مشاركة أحد المشاركين.';
+  refreshSessions();
+ });
+ socket.on('disconnect',()=>{
+  statusBox.textContent='انقطع الاتصال بالخادم.';
+ });
+
+ refreshSessions();
+ setInterval(refreshSessions,5000);
+ setInterval(showStale,3000);
+}
+
+async function refreshSessions(){
+ try{
+  const r=await fetch(API+'/admin/api/sessions',{
+   headers:{Authorization:'Bearer '+token}
+  });
+  if(r.status===401)throw Error('انتهت جلسة الدخول. سجّل الدخول مجدداً.');
+  if(!r.ok)throw Error('تعذر تحميل المشاركين.');
+  const list=await r.json();
+  sessionsBox.innerHTML='';
+
+  if(!list.length){
+   sessionsBox.textContent='لا توجد جلسات مشاركة حالياً.';
+   return;
+  }
+
+  list.forEach(s=>{
+   const item=document.createElement('div');
+   item.className='participant';
+   item.textContent='مشارك '+s.id.slice(0,8)+' — '+(s.active?'مشاركة نشطة':'غير نشطة');
+   sessionsBox.appendChild(item);
+
+   if(!joined.has(s.id)){
+    socket.emit('join-admin',{id:s.id});
+    joined.add(s.id);
+   }
+   if(s.location){
+    showLocation(s.id,s.location,false);
+   }
+   if(s.history){
+    s.history.forEach(p=>addPoint(s.id,p[0],p[1]));
+   }
+  });
+ }catch(e){statusBox.textContent=e.message;}
+}
+
+function showLocation(id,d,isLive=true){
+ const lat=Number(d.lat),lng=Number(d.lng);
+ if(!Number.isFinite(lat)||!Number.isFinite(lng))return;
+ const point=[lat,lng];
+ if(isLive) lastSeen[id]=Date.now();
+ lastUpdateText[id]=d.updatedAt || null;
+
+ if(!markers[id]){
+  markers[id]=L.marker(point).addTo(map)
+   .bindPopup('مشارك: '+id.slice(0,8));
+  map.setView(point,15);
+ }else{
+  markers[id].setLatLng(point);
+ }
+ addPoint(id,lat,lng);
+ markers[id].bindPopup(
+  'مشارك: '+id.slice(0,8)+'<br>آخر تحديث: '+new Date(d.updatedAt).toLocaleString('ar')
+ );
+ if(isLive) statusBox.textContent='وصل تحديث موقع جديد.';
+}
+
+function addPoint(id,lat,lng){
+ if(!paths[id]){
+  paths[id]=L.polyline([],{color:'#087b49',weight:4}).addTo(map);
+ }
+ const pts=paths[id].getLatLngs();
+ const last=pts[pts.length-1];
+ if(!last||last.lat!==lat||last.lng!==lng){
+  paths[id].addLatLng([lat,lng]);
+ }
+}
+
+function showStale(){
+ const now=Date.now();
+ const ids=Object.keys(lastSeen);
+ ids.forEach(id=>{
+  if(now-lastSeen[id]>30000){
+   statusBox.textContent='توقف التحديث من المشارك '+id.slice(0,8)+
+    ' — آخر تحديث: '+(lastUpdateText[id] ?
+    new Date(lastUpdateText[id]).toLocaleString('ar') : 'غير معروف');
+  }
+ });
+}
+
+document.getElementById('logout').onclick=()=>{
+ if(socket)socket.disconnect();
+ token=null;
+ location.reload();
+};
+</script>
+</body>
+</html>
