@@ -1,14 +1,11 @@
 {
-  "name": "live-location",
+  "name": "abu-jannah",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Abu Jannah live location website",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "commonjs",
   "dependencies": {
     "express": "^5.3.0",
