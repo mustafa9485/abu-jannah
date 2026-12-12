@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Dashboard</title>
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+body {
+  margin:0;
+  font-family:Arial,sans-serif;
+  background:#f4f6f8;
+}
+header {
+  background:#172b3a;
+  color:white;
+  padding:20px;
+}
+#status {
+  padding:12px;
+  color:#555;
+}
+#map {
+  height:75vh;
+  width:100%;
+}
+</style>
+</head>
+<body>
+<header>
+<h2>Live Location Dashboard</h2>
+<div>Monitoring Panel</div>
+</header>
+<div id="status">Waiting for shared location...</div>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const id = location.pathname.split('/').pop();
+const key = new URLSearchParams(location.search).get('key');
+const socket = io();
+
+const map = L.map('map').setView([33.3,44.4],6);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  attribution:'&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+let marker;
+
+socket.on('connect', () => {
+  socket.emit('join-admin',{id,key});
+});
+
+socket.on('location-update', data => {
+  const point = [data.lat,data.lng];
+
+  if (!marker) {
+    marker = L.marker(point).addTo(map);
+  } else {
+    marker.setLatLng(point);
+  }
+
+  map.setView(point,16);
+  document.getElementById('status').textContent =
+    'Location updated: ' + new Date(data.updatedAt).toLocaleString();
+});
+
+socket.on('sharing-stopped', () => {
+  document.getElementById('status').textContent =
+    'Location sharing has stopped.';
+});
+</script>
+</body>
+</html>

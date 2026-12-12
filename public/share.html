@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ادخل القرعة واربح</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;padding:18px;background:#101827;color:#fff;
+ font-family:Arial,sans-serif
+}
+.card{
+ max-width:650px;margin:25px auto;background:#fff;color:#172033;
+ border-radius:22px;padding:22px;text-align:center
+}
+h1{color:#14263c;font-size:30px;line-height:1.5}
+.intro{font-size:19px;line-height:1.8}
+.prizes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.prize{background:#f3f6fa;border-radius:13px;padding:8px}
+.prize img{width:100%;height:130px;object-fit:contain}
+.prize b{display:block;padding:8px}
+.notice{
+ margin-top:18px;padding:14px;background:#fff4dc;
+ border-radius:12px;line-height:1.9;text-align:right
+}
+button{
+ width:100%;padding:16px;margin-top:14px;border:0;
+ border-radius:12px;background:#13834b;color:white;
+ font-size:18px;font-weight:bold
+}
+#stop{display:none;background:#b42318}
+#status{line-height:1.8;color:#334155}
+@media(max-width:420px){
+ h1{font-size:25px}
+ .prize img{height:95px}
+}
+</style>
+</head>
+<body>
+<main class="card">
+ <h1>ادخل القرعة واربح إحدى هذه الجوائز!</h1>
+ <p class="intro">بيت أو سيارة أو آيفون<br>شارك الآن وادخل القرعة!</p>
+
+ <section class="prizes">
+  <div class="prize">
+   <img src="/images/house.png" alt="البيت">
+   <b>بيت</b>
+  </div>
+  <div class="prize">
+   <img src="/images/car.png" alt="السيارة">
+   <b>سيارة</b>
+  </div>
+  <div class="prize">
+   <img src="/images/iphone.png" alt="الآيفون">
+   <b>آيفون</b>
+  </div>
+ </section>
+
+ <div class="notice">
+  للمشاركة، اضغط الزر واسمح للمتصفح بالوصول إلى موقعك.
+  عند الموافقة، سيُرسل موقعك المباشر إلى منظّم القرعة.
+  مشاركة الموقع اختيارية، ويمكنك إيقافها في أي وقت.
+ </div>
+
+ <button id="start">شارك موقعي وادخل القرعة</button>
+ <button id="stop">إيقاف مشاركة الموقع</button>
+ <p id="status">لن تتم مشاركة موقعك إلا بعد موافقتك.</p>
+</main>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const id=location.pathname.split('/').pop();
+const socket=io();
+const start=document.getElementById('start');
+const stop=document.getElementById('stop');
+const status=document.getElementById('status');
+let watchId=null;
+
+start.onclick=()=>{
+ if(!navigator.geolocation){
+  status.textContent='المتصفح لا يدعم تحديد الموقع.';
+  return;
+ }
+ start.disabled=true;
+ status.textContent='بانتظار موافقتك على إذن الموقع...';
+
+ navigator.geolocation.getCurrentPosition(pos=>{
+  socket.emit('consent-location',{id});
+  socket.emit('location-update',{
+   id,lat:pos.coords.latitude,lng:pos.coords.longitude
+  });
+  watchId=navigator.geolocation.watchPosition(p=>{
+   socket.emit('location-update',{
+    id,lat:p.coords.latitude,lng:p.coords.longitude
+   });
+  },()=>{
+   status.textContent='تعذّر تحديث الموقع.';
+  },{enableHighAccuracy:true,maximumAge:0});
+
+  start.style.display='none';
+  stop.style.display='block';
+  status.textContent='مشاركة الموقع مفعّلة.';
+ },()=>{
+  start.disabled=false;
+  status.textContent='لم تتم الموافقة أو تعذّر تحديد الموقع.';
+ },{enableHighAccuracy:true,timeout:20000});
+};
+
+stop.onclick=()=>{
+ if(watchId!==null){
+  navigator.geolocation.clearWatch(watchId);
+  watchId=null;
+ }
+ socket.emit('stop-sharing',id);
+ stop.disabled=true;
+ status.textContent='تم إيقاف مشاركة الموقع.';
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+node_modules/
+server-backup.js
+.env
+.env.*
+*.log
