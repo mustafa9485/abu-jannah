@@ -51,7 +51,7 @@ small{color:#64748b}
 <script>
 const API='https://abu-jannah.onrender.com';
 let token=null,socket=null,map=null;
-const markers={},paths={},joined=new Set(),lastSeen={},lastUpdateText={};
+const markers={},paths={},joined=new Set(),lastSeen={},lastUpdateText={},historyLoaded=new Set();
 
 const statusBox=document.getElementById('status');
 const sessionsBox=document.getElementById('sessions');
@@ -107,6 +107,19 @@ function startDashboard(){
  setInterval(showStale,3000);
 }
 
+async function loadParticipantPhoto(participantId,image){
+ try{
+  const r=await fetch(API+'/admin/api/participants/'+participantId+'/photo',{
+   headers:{Authorization:'Bearer '+token}
+  });
+  if(!r.ok)return;
+  const url=URL.createObjectURL(await r.blob());
+  image.src=url;
+ }catch(e){
+  console.error('تعذر تحميل صورة المشارك.');
+ }
+}
+
 async function refreshSessions(){
  try{
   const r=await fetch(API+'/admin/api/sessions',{
@@ -125,20 +138,51 @@ async function refreshSessions(){
   list.forEach(s=>{
    const item=document.createElement('div');
    item.className='participant';
-   item.textContent='مشارك '+s.id.slice(0,8)+' — '+(s.active?'مشاركة نشطة':'غير نشطة');
+
+   const heading=document.createElement('h3');
+   heading.textContent=s.fullName || ('جلسة '+s.id.slice(0,8));
+   item.appendChild(heading);
+
+   const details=document.createElement('p');
+   details.textContent=s.participantId
+    ? 'الحي: '+(s.neighborhood || '-')+
+      ' | المدينة: '+(s.city || '-')+
+      ' | المحافظة: '+(s.governorate || '-')+
+      ' | البلد: '+(s.country || '-')
+    : 'لم يكتمل التسجيل بعد.';
+   item.appendChild(details);
+
+   const state=document.createElement('p');
+   state.textContent='مشاركة الموقع: '+(s.active?'نشطة':'متوقفة')+
+    ' | موافقة حفظ البيانات: '+(s.dataConsent?'نعم':'لا');
+   item.appendChild(state);
+
+   if(s.registeredAt){
+    const date=document.createElement('small');
+    date.textContent='تاريخ التسجيل: '+new Date(s.registeredAt).toLocaleString('ar');
+    item.appendChild(date);
+   }
+
+   if(s.participantId && s.photoAvailable){
+    const photo=document.createElement('img');
+    photo.alt='الصورة الشخصية للمشارك';
+    photo.style.cssText='display:block;width:110px;height:110px;object-fit:cover;border-radius:12px;margin:10px 0';
+    item.appendChild(photo);
+    loadParticipantPhoto(s.participantId,photo);
+   }
+
    sessionsBox.appendChild(item);
 
    if(!joined.has(s.id)){
     socket.emit('join-admin',{id:s.id});
     joined.add(s.id);
    }
-   if(s.location){
-    showLocation(s.id,s.location,false);
-   }
-   if(s.history){
+   if(s.history && !historyLoaded.has(s.id)){
     s.history.forEach(p=>addPoint(s.id,p[0],p[1]));
+    historyLoaded.add(s.id);
    }
-  });
+   if(s.location) showLocation(s.id,s.location,false);
+  });;
  }catch(e){statusBox.textContent=e.message;}
 }
 

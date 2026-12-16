@@ -57,65 +57,192 @@ button{
   </div>
  </section>
 
- <div class="notice">
-  للمشاركة، اضغط الزر واسمح للمتصفح بالوصول إلى موقعك.
-  عند الموافقة، سيُرسل موقعك المباشر إلى منظّم القرعة.
-  مشاركة الموقع اختيارية، ويمكنك إيقافها في أي وقت.
- </div>
 
- <button id="start">شارك موقعي وادخل القرعة</button>
- <button id="stop">إيقاف مشاركة الموقع</button>
- <p id="status">لن تتم مشاركة موقعك إلا بعد موافقتك.</p>
+ <div class="notice">
+  لإكمال الاشتراك في قرعة أبو جنّة 2027، يجب أولاً الموافقة على مشاركة موقعك.
+  سيُرسل موقعك إلى منظّم القرعة أثناء تفعيل المشاركة، ويمكنك إيقافها في أي وقت.
+  بعد استلام أول موقع بنجاح سيظهر نموذج التسجيل.
+</div>
+
+<button id="start">الموافقة ومشاركة موقعي</button>
+<button id="stop">إيقاف مشاركة الموقع</button>
+<p id="status" role="status">لم تبدأ مشاركة الموقع.</p>
+
+<section id="registration" style="display:none">
+  <h2>بيانات الاشتراك في قرعة أبو جنّة 2027</h2>
+  <form id="registrationForm">
+    <input name="full_name" placeholder="الاسم الثلاثي" required maxlength="200">
+    <input name="neighborhood" placeholder="الحي السكني" required maxlength="150">
+    <input name="city" placeholder="المدينة" required maxlength="150">
+    <input name="governorate" placeholder="المحافظة" required maxlength="150">
+    <input name="country" placeholder="البلد" required maxlength="100">
+    <label>الصورة الشخصية (مطلوبة)</label>
+    <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+    <label>
+      <input name="data_consent" type="checkbox" value="true" required>
+      أوافق على حفظ بياناتي وصورتي لدى منظّم القرعة لأغراض المشاركة.
+    </label>
+    <button type="submit" id="registerBtn">إرسال التسجيل</button>
+  </form>
+  <p id="registrationStatus" role="status"></p>
+</section>
 </main>
 
 <script src="/socket.io/socket.io.js"></script>
 <script>
-const id=location.pathname.split('/').pop();
-const socket=io();
-const start=document.getElementById('start');
-const stop=document.getElementById('stop');
-const status=document.getElementById('status');
-let watchId=null;
+const id = location.pathname.split('/').pop();
+const socket = io();
+const start = document.getElementById('start');
+const stop = document.getElementById('stop');
+const status = document.getElementById('status');
+const registration = document.getElementById('registration');
+const registrationForm = document.getElementById('registrationForm');
+const registrationStatus = document.getElementById('registrationStatus');
+const registerBtn = document.getElementById('registerBtn');
 
-start.onclick=()=>{
- if(!navigator.geolocation){
-  status.textContent='المتصفح لا يدعم تحديد الموقع.';
-  return;
- }
- start.disabled=true;
- status.textContent='بانتظار موافقتك على إذن الموقع...';
+let watchId = null;
+let sharingActive = false;
+let firstLocationSaved = false;
 
- navigator.geolocation.getCurrentPosition(pos=>{
-  socket.emit('consent-location',{id});
-  socket.emit('location-update',{
-   id,lat:pos.coords.latitude,lng:pos.coords.longitude
-  });
-  watchId=navigator.geolocation.watchPosition(p=>{
-   socket.emit('location-update',{
-    id,lat:p.coords.latitude,lng:p.coords.longitude
-   });
-  },()=>{
-   status.textContent='تعذّر تحديث الموقع.';
-  },{enableHighAccuracy:true,maximumAge:0});
+function sendLocation(position, callback) {
+  socket.emit('location-update', {
+    id,
+    lat: position.coords.latitude,
+    lng: position.coords.longitude
+  }, callback);
+}
 
-  start.style.display='none';
-  stop.style.display='block';
-  status.textContent='مشاركة الموقع مفعّلة.';
- },()=>{
-  start.disabled=false;
-  status.textContent='لم تتم الموافقة أو تعذّر تحديد الموقع.';
- },{enableHighAccuracy:true,timeout:20000});
+start.onclick = () => {
+  if (!navigator.geolocation) {
+    status.textContent = 'المتصفح لا يدعم تحديد الموقع.';
+    return;
+  }
+
+  start.disabled = true;
+  status.textContent = 'بانتظار إذن الموقع من المتصفح...';
+
+  navigator.geolocation.getCurrentPosition(position => {
+    socket.emit('consent-location', { id }, result => {
+      if (!result || !result.success) {
+        start.disabled = false;
+        status.textContent = result?.error || 'تعذر تفعيل مشاركة الموقع.';
+        return;
+      }
+
+      sharingActive = true;
+      stop.style.display = 'block';
+      stop.disabled = false;
+      status.textContent = 'تم تفعيل المشاركة. جارٍ حفظ أول موقع...';
+
+      sendLocation(position, saved => {
+        if (!sharingActive) return;
+
+        if (!saved || !saved.success) {
+          status.textContent = saved?.error || 'تعذر حفظ الموقع. أوقف المشاركة وحاول مجدداً.';
+          return;
+        }
+
+        firstLocationSaved = true;
+        registration.style.display = 'block';
+        start.style.display = 'none';
+        status.textContent = 'تم استلام موقعك بنجاح. أكمل بيانات التسجيل.';
+      });
+
+      watchId = navigator.geolocation.watchPosition(p => {
+        if (sharingActive) sendLocation(p);
+      }, () => {
+        status.textContent = 'تعذّر تحديث الموقع.';
+      }, { enableHighAccuracy: true, maximumAge: 0 });
+    });
+  }, () => {
+    start.disabled = false;
+    status.textContent = 'لم تمنح إذن الموقع أو تعذّر تحديد موقعك.';
+  }, { enableHighAccuracy: true, timeout: 20000 });
 };
 
-stop.onclick=()=>{
- if(watchId!==null){
-  navigator.geolocation.clearWatch(watchId);
-  watchId=null;
- }
- socket.emit('stop-sharing',id);
- stop.disabled=true;
- status.textContent='تم إيقاف مشاركة الموقع.';
+registrationForm.addEventListener('submit', async event => {
+  event.preventDefault();
+
+  if (!sharingActive || !firstLocationSaved) {
+    registrationStatus.textContent = 'يجب تفعيل مشاركة الموقع واستلامه أولاً.';
+    return;
+  }
+
+  registerBtn.disabled = true;
+  registrationStatus.textContent = 'جارٍ حفظ بيانات التسجيل...';
+
+  const formData = new FormData(registrationForm);
+  formData.append('session_id', id);
+  formData.set('data_consent',
+    registrationForm.elements.data_consent.checked ? 'true' : 'false');
+
+  try {
+    const response = await fetch('/api/register', {
+      method: 'POST',
+      body: formData
+    });
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || 'تعذر إكمال التسجيل.');
+    }
+
+    registrationStatus.textContent = 'تم حفظ تسجيلك بنجاح.';
+    registrationForm.querySelectorAll('input').forEach(input => {
+      input.disabled = true;
+    });
+    registerBtn.textContent = 'تم التسجيل بنجاح';
+  } catch (error) {
+    registrationStatus.textContent = error.message;
+    registerBtn.disabled = false;
+  }
+});
+
+socket.on('sharing-stopped', () => {
+  sharingActive = false;
+
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+
+  stop.disabled = true;
+  status.textContent = 'تم إيقاف مشاركة الموقع.';
+
+  if (!firstLocationSaved) {
+    start.disabled = false;
+    start.style.display = 'block';
+  }
+});
+
+stop.onclick = () => {
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+
+  sharingActive = false;
+  socket.emit('stop-sharing', id);
+  stop.disabled = true;
+  status.textContent = 'تم إيقاف مشاركة الموقع.';
+  if (!firstLocationSaved) {
+    start.disabled = false;
+    start.style.display = 'block';
+  }
 };
+
+socket.on('disconnect', () => {
+  if (!sharingActive) return;
+  sharingActive = false;
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  stop.disabled = true;
+  status.textContent = 'انقطع الاتصال. توقفت مشاركة الموقع.';
+  if (!firstLocationSaved) {
+    start.disabled = false;
+    start.style.display = 'block';
+  }
+});
 </script>
 </body>
 </html>
